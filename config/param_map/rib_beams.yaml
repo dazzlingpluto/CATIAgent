@@ -1,0 +1,65 @@
+part_name: rib_beams
+display_name: 主翼肋梁
+category: 翼梁
+description: 动力翼段主梁结构，带多个前/后缘减轻槽阵列。
+parameters:
+- semantic_name: Param_1
+  display_name: 第一限制_深度
+  catia_name: 零件几何体\LE Pocket (Pocket.1\第一限制\深度
+  value_type: float
+  unit: mm
+  default_value: 140.047
+  min_val: 70.02
+  max_val: 210.07
+  editable: false
+  aliases: []
+- semantic_name: Param_2
+  display_name: 第一限制_深度
+  catia_name: 零件几何体\TE Pocket (Pocket.2\第一限制\深度
+  value_type: float
+  unit: mm
+  default_value: 140.368
+  min_val: 70.18
+  max_val: 210.55
+  editable: false
+  aliases: []
+- semantic_name: Param_3
+  display_name: LE pockets_目录数字 1
+  catia_name: 零件几何体\LE pockets\目录数字 1
+  value_type: int
+  unit: '-'
+  default_value: 9
+  min_val: 4.5
+  max_val: 13.5
+  editable: false
+  aliases: []
+- semantic_name: Param_4
+  display_name: LE pockets_间距 1
+  catia_name: 零件几何体\LE pockets\间距 1
+  value_type: float
+  unit: mm
+  default_value: 150.0467
+  min_val: 75.02
+  max_val: 225.07
+  editable: false
+  aliases: []
+- semantic_name: Param_5
+  display_name: TE pockets_目录数字 1
+  catia_name: 零件几何体\TE pockets\目录数字 1
+  value_type: int
+  unit: '-'
+  default_value: 9
+  min_val: 4.5
+  max_val: 13.5
+  editable: false
+  aliases: []
+- semantic_name: Param_6
+  display_name: TE pockets_间距 1
+  catia_name: 零件几何体\TE pockets\间距 1
+  value_type: float
+  unit: mm
+  default_value: 150.368
+  min_val: 75.18
+  max_val: 225.55
+  editable: false
+  aliases: []

@@ -1,0 +1,7 @@
+
+
+
+    对于现在大多数企业来讲，当完成产品的三维设计后，最终是以图纸的形式进入生产。生成工程图纸的第一步是建立符合国家家标准的图纸幅面，格式和绘图标准。本站提供符合国标的catia的工程图模板，下载文件并解压，
+把FrameTitleBlock文件夹里面的文件拷贝到 （catia的安装文件夹\B14\intel_a\VBScript\FrameTitleBlock）文件夹里，
+把drafting文件夹里面的文件拷贝到（catia的安装文件夹\B14\intel_a\resources\standard\drafting）文件夹里，
+把TrueType文件夹里面的文件拷贝到（catia的安装文件夹\B14\intel_a\resources\fonts\TrueType）文件夹里。

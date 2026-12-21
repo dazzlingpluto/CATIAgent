@@ -1,0 +1,84 @@
+# 这里保存可编辑的几何示范，尺寸单位为 mm。history 和 catalog 仅指向本地记录。
+# 历史中的误判、未减材结果不作为成功样例。下列步骤已按支撑面与实际材料修订。
+pulley:
+  label: 带双梯形环槽和减重孔的皮带轮
+  keywords: [皮带轮, 槽带轮, 滑轮, pulley]
+  notes:
+    - 在 XY 平面绘制轮毂、辐板、轮缘的完整半剖面。绕 Y 轴时 X 表示半径，Y 表示轴向位置。
+    - 两道环槽轴向中心为 ±7 mm，槽底半径 54 mm，槽底宽 4 mm，轮缘表面开口宽 8 mm。截面外侧越过半径 60 mm 的轮缘。
+    - 辐板厚 12 mm。减重孔从 Y=6 的 ZX 平面切向板内，分度圆直径 66 mm，远离轮毂与轮缘。
+  steps:
+    - name: Pulley_Blank
+      op: shaft
+      plane: xy
+      revolve_axis: y
+      angle_deg: 360
+      profile:
+        kind: polyline
+        points: [[10, -25], [19, -25], [20, -24], [20, -6], [46, -6], [46, -15], [59, -15], [60, -14], [60, 14], [59, 15], [46, 15], [46, 6], [20, 6], [20, 24], [19, 25], [10, 25]]
+    - {name: Rear_Groove, op: groove, plane: xy, revolve_axis: y, angle_deg: 360, profile: {kind: polyline, points: [[54, -9], [63, -12], [63, -2], [54, -5]]}}
+    - {name: Front_Groove, op: groove, plane: xy, revolve_axis: y, angle_deg: 360, profile: {kind: polyline, points: [[54, 5], [63, 2], [63, 12], [54, 9]]}}
+    - {name: Web_Holes, op: pocket, plane: zx, plane_offset: 6, profile: {kind: circular_holes, bolt_circle_diameter: 66, hole_count: 6, hole_diameter: 10}, through_all: true}
+grooved_shaft:
+  label: 大端带矩形环槽的阶梯轴
+  keywords: [环槽阶梯轴, 带环槽的阶梯轴, 环形槽阶梯轴, 轴上切槽, 旋转切槽, grooved shaft]
+  notes:
+    - 在大端中部用独立的 groove 特征旋转切除，槽宽沿轴向测量，槽深沿径向测量。
+    - 草图半剖面绕 Y 轴，轴身及槽的 X 坐标都是半径。保留槽底到轴线的材料。
+  steps:
+    - {name: Stepped_Shaft, op: shaft, plane: xy, revolve_axis: y, angle_deg: 360, profile: {kind: polyline, points: [[0, 0], [20, 0], [20, 60], [13, 60], [13, 110], [0, 110]]}}
+    - {name: Ring_Groove, op: groove, plane: xy, revolve_axis: y, angle_deg: 360, profile: {kind: polyline, points: [[17, 27], [21, 27], [21, 33], [17, 33]]}}
+wheel:
+  label: 轮辋、辐板和轮毂
+  keywords: [车轮, 轮子, 机轮, 轮毂, 轮辋, 起落架轮, 轮组, 轮胎, wheel, rim, tyre, tire]
+  catalog: [wheel]
+  history: ["20261209_185934_ded287", "20261209_190136_b684e7"]
+  notes:
+    - 两侧轮缘略大于轮辋。辐板与轮辋要径向搭接，轮毂要与辐板贯通。
+    - 在辐板上检查安装孔和减重窗，轮辋内径不是轴孔。按实际宽度调整各平面位置。
+    - 轮胎和轮毂装配时独立建件，胎圈内径配合轮辋外径，轴线与轴向中面对齐。
+  steps:
+    - {name: Rim, op: pad, profile: {kind: ring, outer_diameter: 580, inner_diameter: 460}, height_or_depth: 180}
+    - {name: Rear_Lip, op: pad, profile: {kind: ring, outer_diameter: 600, inner_diameter: 550}, height_or_depth: 10}
+    - {name: Front_Lip, op: pad, plane_offset: 170, profile: {kind: ring, outer_diameter: 600, inner_diameter: 550}, height_or_depth: 10}
+    - {name: Web, op: pad, plane_offset: 70, profile: {kind: circle, diameter: 470}, height_or_depth: 40}
+    - {name: Hub, op: pad, plane_offset: 45, profile: {kind: circle, diameter: 210}, height_or_depth: 90}
+    - {name: Axle_Bore, op: hole, plane_offset: 135, profile: {kind: circle, diameter: 150}, through_all: true}
+    - {name: Bolt_Holes, op: pocket, plane_offset: 110, profile: {kind: circular_holes, bolt_circle_diameter: 280, hole_count: 10, hole_diameter: 22}, through_all: true}
+    - {name: Web_Windows, op: pocket, plane_offset: 110, profile: {kind: circular_holes, bolt_circle_diameter: 380, hole_count: 10, hole_diameter: 54, start_angle_deg: 18}, through_all: true}
+flange:
+  label: 带定位台阶的法兰
+  keywords: [法兰, flange]
+  history: ["20261209_184952_6e6d16"]
+  notes:
+    - 分度圆上的孔要完全落在基板实体内，避开定位凸台。若要求平板则省去台阶。
+    - 从基板顶面切孔。外径 120、内径 40、厚 15 的平板打 6 个直径 10 的通孔，体积应从 150.7964 减至 143.7279 cm³。
+  steps:
+    - {name: Base, op: pad, profile: {kind: ring, outer_diameter: 120, inner_diameter: 40}, height_or_depth: 15}
+    - {name: Pilot, op: pad, plane_offset: 15, profile: {kind: ring, outer_diameter: 64, inner_diameter: 40}, height_or_depth: 6}
+    - {name: Bolts, op: pocket, plane_offset: 15, profile: {kind: circular_holes, bolt_circle_diameter: 85, hole_count: 6, hole_diameter: 10}, through_all: true}
+    - {name: Pilot_Chamfer, op: chamfer, edge_selector: top, distance: 1}
+rib:
+  label: 带安装座和减轻孔的翼肋
+  keywords: [翼肋, 减轻孔板, rib, 多孔板]
+  catalog: [aileron_rib, gear_rib]
+  notes:
+    - 轮廓按弦向收窄，逐孔检查到局部边界的距离。若用户指定矩形、翼型或孔数，按要求重算。
+    - 局部安装座要与腹板相交，中心钻孔从加强台顶面贯穿。
+  steps:
+    - {name: Airfoil_Web, op: pad, profile: {kind: polyline, points: [[-120, 0], [-114, -25], [-75, -34], [0, -32], [120, -16], [120, 18], [0, 36], [-75, 40], [-114, 28]]}, height_or_depth: 6}
+    - {name: Lightening, op: pocket, plane_offset: 6, profile: {kind: linear_holes, center_x: 8, spacing: 65, hole_count: 3, hole_diameter: 32}, through_all: true}
+    - {name: Mount, op: pad, plane_offset: 6, profile: {kind: circle, center_x: -97, diameter: 24}, height_or_depth: 5}
+    - {name: Mount_Bore, op: hole, plane_offset: 11, profile: {kind: circle, center_x: -97, diameter: 10}, through_all: true}
+bracket:
+  label: 带三角加强筋的安装支架
+  keywords: [支架, 支座, 角座, bracket]
+  notes:
+    - 底座和立板形成 L 形，三角筋同时接触两者。避开紧固件位置和槽边。
+    - 底板孔沿 Z 轴，立板孔沿 Y 轴。不同基准面上的草图使用各自平面内的坐标。
+  steps:
+    - {name: Base, op: pad, profile: {kind: centered_rectangle, width: 140, height: 90}, height_or_depth: 12}
+    - {name: Feet, op: pocket, plane_offset: 12, profile: {kind: linear_holes, center_y: -22, hole_count: 2, spacing: 100, hole_diameter: 12}, through_all: true}
+    - {name: Upright, op: pad, plane_offset: 12, profile: {kind: centered_rectangle, center_y: 36, width: 140, height: 18}, height_or_depth: 64}
+    - {name: Gusset, op: rib, plane: yz, plane_offset: -4, profile: {kind: polyline, points: [[-24, 12], [27, 12], [27, 64]]}, height_or_depth: 8}
+    - {name: Upright_Hole, op: hole, plane: zx, plane_offset: 45, profile: {kind: circle, center_x: 48, center_y: 38, diameter: 16}, through_all: true}

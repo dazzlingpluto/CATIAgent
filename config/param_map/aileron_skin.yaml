@@ -1,0 +1,20 @@
+part_name: aileron_skin
+display_name: 副翼蒙皮
+category: 蒙皮
+description: 副翼气动蒙皮，包含包络曲面与壳体内部厚度。
+parameters:
+- semantic_name: Skin_Thickness
+  display_name: 蒙皮厚度
+  catia_name: 零件几何体\盒体.1\内部厚度
+  value_type: float
+  unit: mm
+  default_value: 2.0
+  min_val: 1.2
+  max_val: 5.0
+  editable: true
+  aliases:
+  - 厚度
+  - 壁厚
+  - 板厚
+  - 蒙皮厚度
+  - 蒙皮壁厚

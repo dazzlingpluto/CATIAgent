@@ -1,0 +1,180 @@
+{
+  "part_name": "double_groove_pulley",
+  "display_name": "带双梯形环槽和减重孔的皮带轮",
+  "description": "外径 120 mm，轴孔 20 mm，轮缘宽 30 mm，2 道旋转切槽和 6 个 Φ10 mm 减重孔。",
+  "parameters": [
+    {
+      "name": "Web_Hole_Diameter",
+      "display_name": "辐板减重孔直径",
+      "value": 10.0,
+      "min_val": 8.0,
+      "max_val": 11.0,
+      "aliases": [
+        "减重孔直径",
+        "减轻孔直径"
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "op": "shaft",
+      "name": "Pulley_Blank",
+      "profile": {
+        "kind": "polyline",
+        "points": [
+          [
+            10.0,
+            -25.0
+          ],
+          [
+            19.0,
+            -25.0
+          ],
+          [
+            20.0,
+            -24.0
+          ],
+          [
+            20.0,
+            -6.0
+          ],
+          [
+            46.0,
+            -6.0
+          ],
+          [
+            46.0,
+            -15.0
+          ],
+          [
+            59.0,
+            -15.0
+          ],
+          [
+            60.0,
+            -14.0
+          ],
+          [
+            60.0,
+            14.0
+          ],
+          [
+            59.0,
+            15.0
+          ],
+          [
+            46.0,
+            15.0
+          ],
+          [
+            46.0,
+            6.0
+          ],
+          [
+            20.0,
+            6.0
+          ],
+          [
+            20.0,
+            24.0
+          ],
+          [
+            19.0,
+            25.0
+          ],
+          [
+            10.0,
+            25.0
+          ]
+        ]
+      }
+    },
+    {
+      "op": "groove",
+      "name": "Rear_Groove",
+      "profile": {
+        "kind": "polyline",
+        "points": [
+          [
+            54.0,
+            -9.0
+          ],
+          [
+            63.0,
+            -12.0
+          ],
+          [
+            63.0,
+            -2.0
+          ],
+          [
+            54.0,
+            -5.0
+          ]
+        ]
+      }
+    },
+    {
+      "op": "groove",
+      "name": "Front_Groove",
+      "profile": {
+        "kind": "polyline",
+        "points": [
+          [
+            54.0,
+            5.0
+          ],
+          [
+            63.0,
+            2.0
+          ],
+          [
+            63.0,
+            12.0
+          ],
+          [
+            54.0,
+            9.0
+          ]
+        ]
+      }
+    },
+    {
+      "op": "pocket",
+      "name": "Web_Holes",
+      "plane": "zx",
+      "plane_offset": 6.0,
+      "profile": {
+        "kind": "circular_holes",
+        "bolt_circle_diameter": 66.0,
+        "hole_diameter": 10.0,
+        "hole_count": 6,
+        "param_bindings": {
+          "hole_diameter": "Web_Hole_Diameter"
+        }
+      },
+      "through_all": true
+    }
+  ],
+  "rationale": "离线示例，先旋转半剖面，再旋转切除梯形环槽，最后贯穿辐板。",
+  "design_brief": {
+    "family": "pulley",
+    "components": [
+      "轮毂及轴孔",
+      "辐板",
+      "轮缘",
+      "2 道梯形环槽",
+      "减重孔"
+    ],
+    "checks": [
+      "每道槽单独减材",
+      "孔阵列位于辐板且全部贯穿"
+    ],
+    "assumptions": [
+      "未指定处按双槽示例的直径与轮缘宽度等比例调整。"
+    ]
+  },
+  "case_sources": [
+    "带双梯形环槽和减重孔的皮带轮"
+  ]
+}

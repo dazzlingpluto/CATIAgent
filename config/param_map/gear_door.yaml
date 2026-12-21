@@ -1,0 +1,25 @@
+part_name: gear_door
+display_name: 起落架舱门
+category: 起落架
+description: 起落架舱门结构件。
+parameters:
+- semantic_name: Param_1
+  display_name: 第一限制_深度
+  catia_name: 零件几何体\凹槽.7\第一限制\深度
+  value_type: float
+  unit: mm
+  default_value: 140.368
+  min_val: 70.18
+  max_val: 210.55
+  editable: false
+  aliases: []
+- semantic_name: Param_2
+  display_name: 半径.597_半径
+  catia_name: 零件几何体\凹槽.11\草图.30\半径.597\半径
+  value_type: float
+  unit: mm
+  default_value: 60.0
+  min_val: 30.0
+  max_val: 90.0
+  editable: false
+  aliases: []

@@ -1,0 +1,15 @@
+part_name: wheel
+display_name: 机轮
+category: 起落架
+description: 起落架机轮旋转体零件。
+parameters:
+- semantic_name: Param_1
+  display_name: 半径.27_半径
+  catia_name: 零件几何体\旋转体.1\草图.1\半径.27\半径
+  value_type: float
+  unit: mm
+  default_value: 15.0
+  min_val: 7.5
+  max_val: 22.5
+  editable: false
+  aliases: []

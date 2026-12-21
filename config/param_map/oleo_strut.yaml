@@ -1,0 +1,45 @@
+part_name: oleo_strut
+display_name: 油气减震支柱
+category: 起落架
+description: 起落架油气减震支柱。
+parameters:
+- semantic_name: Param_1
+  display_name: 第一限制_长度
+  catia_name: 零件几何体\凸台.1\第一限制\长度
+  value_type: float
+  unit: mm
+  default_value: 125.0
+  min_val: 62.5
+  max_val: 187.5
+  editable: false
+  aliases: []
+- semantic_name: Param_2
+  display_name: 半径.1_半径
+  catia_name: 零件几何体\凸台.1\草图.1\半径.1\半径
+  value_type: float
+  unit: mm
+  default_value: 10.0
+  min_val: 5.0
+  max_val: 15.0
+  editable: false
+  aliases: []
+- semantic_name: Param_3
+  display_name: 第一限制_长度
+  catia_name: 零件几何体\凸台.2\第一限制\长度
+  value_type: float
+  unit: mm
+  default_value: 5.0
+  min_val: 2.5
+  max_val: 7.5
+  editable: false
+  aliases: []
+- semantic_name: Param_4
+  display_name: 第一限制_长度
+  catia_name: 零件几何体\凸台.3\第一限制\长度
+  value_type: float
+  unit: mm
+  default_value: 5.0
+  min_val: 2.5
+  max_val: 7.5
+  editable: false
+  aliases: []
