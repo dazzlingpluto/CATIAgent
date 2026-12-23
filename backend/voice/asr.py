@@ -13,8 +13,8 @@ import numpy as np
 from backend.config import load_settings, resolve_path
 
 CAD_INITIAL_PROMPT = (
-    "翼智 CATIA 航空结构设计指令：副翼翼肋、起落架翼肋、弹舱翼肋、液压翼肋、蒙皮、主梁、销钉、"
-    "法兰盘、壁厚、减轻孔、切槽阵列、截切偏移、NACA 2412 翼型、根弦、梢弦、展长、后掠角、毫米、撤销上一步。"
+    "CATIAgent，CATIA V5 三维设计指令。新建零件、曲面放样、装配、支架、法兰盘、阶梯轴、皮带轮、"
+    "直径、壁厚、倒角、螺栓孔、圆周阵列、毫米、测量体积、俯视图、工程图、导出 STEP、PDF、撤销上一步。"
 )
 
 _CN_DIGITS = {
@@ -90,9 +90,6 @@ def normalize_cad_transcript(text: str) -> str:
 
     # Common CAD homophone fixes
     homophones = [
-        (r"(?:纳卡|那卡|那喀|拉卡)\s*", " NACA "),
-        (r"副一翼肋|复翼翼肋", "副翼翼肋"),
-        (r"一肋|翼勒", "翼肋"),
         (r"法蓝盘|法拉盘", "法兰盘"),
         (r"消钉|肖钉", "销钉"),
         (r"壁后", "壁厚"),
@@ -100,19 +97,6 @@ def normalize_cad_transcript(text: str) -> str:
     ]
     for pat, repl in homophones:
         s = re.sub(pat, repl, s, flags=re.IGNORECASE)
-
-    # NACA 4-digit spoken code (e.g., "NACA 二四一二" -> "NACA 2412")
-    def _naca_repl(m: re.Match[str]) -> str:
-        code_raw = m.group(1)
-        out = []
-        for ch in code_raw:
-            if ch in _CN_DIGITS:
-                out.append(str(_CN_DIGITS[ch]))
-            elif ch.isdigit():
-                out.append(ch)
-        return f" NACA {''.join(out)} "
-
-    s = re.sub(r"NACA\s*([零〇一二两三四五六七八九0-9]{4})", _naca_repl, s, flags=re.IGNORECASE)
 
     # Spoken Chinese numbers followed by CAD units/nouns
     cn_num_pat = r"([零〇一二两三四五六七八九十百千点0-9]+)\s*(毫米|厘米|度|个|段|孔|mm|cm)"

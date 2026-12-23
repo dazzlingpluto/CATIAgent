@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QPushButton, QSplitter, QVBoxLayout, QWidget,
 )
 
-from catia_mcp.policy import READ_ONLY_TOOLS
+from backend.catia_mcp.client import READ_ONLY_TOOLS
 
 if TYPE_CHECKING:
     from desktop.worker import AgentWorker
@@ -29,8 +29,8 @@ def _label(text: str = "") -> QLabel:
 
 
 def _kind(name: str) -> str:
-    if not name.startswith("catia_"):
-        return "翼智工作流"
+    if name in {"catia_connect", "catia_disconnect"}:
+        return "连接"
     return "只读" if name in READ_ONLY_TOOLS else "需确认"
 
 
@@ -58,13 +58,12 @@ class MCPDialog(QDialog):
         self.definitions: dict[str, dict] = {}
         self.active_doc = ""
         self.busy = False
-        self.setWindowTitle("MCP 工具箱 · 翼智")
+        self.setWindowTitle("MCP 工具箱")
         self.resize(1050, 740)
-        self.setMinimumSize(780, 550)
+        self.setMinimumSize(650, 500)
         self.setStyleSheet("""
             QListWidget::item { padding: 6px 8px; }
             QPlainTextEdit { font-family: Consolas, 'Microsoft YaHei UI'; }
-            QLabel#ToolName { font-size: 17px; font-weight: bold; color: #7dd3fc; }
         """)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 14, 16, 14)
@@ -90,7 +89,7 @@ class MCPDialog(QDialog):
         self.search.setPlaceholderText("搜索工具名、说明或参数")
         self.search.setClearButtonEnabled(True)
         self.category = QComboBox()
-        self.category.addItems(["全部工具", "只读", "需确认", "翼智工作流"])
+        self.category.addItems(["全部工具", "只读", "需确认", "连接"])
         self.count = _label()
         filters = QHBoxLayout()
         filters.addWidget(self.category)
@@ -133,8 +132,8 @@ class MCPDialog(QDialog):
         output.addWidget(self.copy_btn)
         panel.addLayout(output)
         panel.addWidget(self.result, 3)
-        warning = _label("原生工具直接操作 CATIA 当前文档。翼智不会自动创建版本，无法从版本历史撤销这些操作。")
-        warning.setStyleSheet("color: #fcd34d;")
+        warning = _label("工具直接操作 CATIA 当前文档，执行前请核对目标。")
+        warning.setObjectName("Warning")
         layout.addWidget(warning)
         for button in self.findChildren(QPushButton):
             button.setAutoDefault(False)
@@ -176,7 +175,7 @@ class MCPDialog(QDialog):
 
     def _loaded(self, payload: dict) -> None:
         previous = self.definitions.get(self._selected())
-        self.definitions = {t["name"]: t for t in payload.get("tools", [])}
+        self.definitions = {t["name"]: t for t in payload.get("tools", []) if t["name"].startswith("catia_")}
         self.status.clear()
         self._filter(reset=previous != self.definitions.get(self._selected()))
         if payload.get("error"):
@@ -194,7 +193,7 @@ class MCPDialog(QDialog):
             properties = definition.get("inputSchema", {}).get("properties", {})
             if query in " ".join([name, definition.get("description") or "", *properties]).casefold():
                 names.append(name)
-        names.sort(key=lambda n: (not n.startswith("catia_"), n))
+        names.sort()
         self.count.setText(f"{len(names)} / {len(self.definitions)} 个工具")
         self.tools.blockSignals(True)
         self.tools.clear()
@@ -223,9 +222,7 @@ class MCPDialog(QDialog):
         self.result.clear()
         self.status.setText("")
         self.execute_btn.setText("确认并执行…" if _kind(name) == "需确认" else "执行工具")
-        if tool and _kind(name) == "翼智工作流":
-            self.status.setText("请从翼智原有页面发起此操作。")
-        elif required:
+        if required:
             self.status.setText("请填写必填参数，替换 null。")
         self._set_busy(self.busy)
 
@@ -235,11 +232,11 @@ class MCPDialog(QDialog):
         box.resize(530, 360)
         layout = QVBoxLayout(box)
         layout.addWidget(_label(f"执行工具  {name}\n当前文档  {self.active_doc or '无'}"))
-        warning = "此操作可能修改模型或文件。翼智不提供版本回滚。"
+        warning = "此操作可能修改模型或文件。"
         if name == "catia_close_document" and not arguments.get("save"):
-            warning = "此操作将关闭文档，未保存的修改可能丢失。翼智不提供版本回滚。"
+            warning = "此操作将关闭文档，未保存的修改可能丢失。"
         note = _label(warning)
-        note.setStyleSheet("color: #fcd34d;")
+        note.setObjectName("Warning")
         layout.addWidget(note)
         params = QPlainTextEdit(readOnly=True)
         params.setPlainText(_json(arguments))
@@ -278,7 +275,7 @@ class MCPDialog(QDialog):
             self.status.setText("参数有误，未执行。")
             return
         target = None
-        if name not in READ_ONLY_TOOLS:
+        if _kind(name) == "需确认":
             target = self.active_doc
             if not self._confirm(name, args):
                 self.status.setText("已取消，未执行。")

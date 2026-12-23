@@ -1,288 +1,311 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import threading
-from typing import Any
+from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
 
-from backend.agents.graph import WingAgentRunner
-from backend.catia_mcp.client import CatiaMCPClient
-from backend.config import load_settings, resolve_path
-from backend.engineering.rule_checker import RuleChecker
-from catia_mcp.policy import READ_ONLY_TOOLS
+from backend.agents import planner
+from backend.catia_mcp.client import CatiaMCPClient, READ_ONLY_TOOLS
+from backend.config import load_settings
+
+
+def _describe(result: dict) -> str:
+    if result.get("raw"):
+        return str(result["raw"])
+    data = result.get("data", {k: v for k, v in result.items() if k != "ok"})
+    if isinstance(data, list) and all(isinstance(d, dict) and "name" in d for d in data):
+        return "\n".join(f"{d['name']}  {d.get('value', d.get('type', ''))} {d.get('unit', '')}".rstrip()
+                          for d in data) or "没有匹配项。"
+    if not data:
+        return result.get("message") or "操作完成。"
+    if isinstance(data, dict):
+        labels = {"volume_cm3": "体积 (cm³)", "area_cm2": "面积 (cm²)", "mass_g": "质量 (g)",
+                  "mass_from_material_kg": "材料质量 (kg)", "center_of_gravity_mm": "重心 (mm)",
+                  "volume_mm3": "体积 (mm³)", "name": "文档", "type": "类型", "path": "路径"}
+        return "\n".join(f"{labels.get(k,k)}    {v if isinstance(v,str) else json.dumps(v,ensure_ascii=False)}"
+                         for k, v in data.items())
+    return json.dumps(data, ensure_ascii=False, indent=2)
 
 
 class AgentWorker(QThread):
-    """Background asyncio thread hosting CatiaMCPClient + WingAgentRunner."""
+    """One serialized stdio session for chat and the manual tool dialog."""
 
     event_received = Signal(dict)
-    status_updated = Signal(dict)
-    versions_loaded = Signal(list)
-    llm_tested = Signal(dict)
     error_occurred = Signal(str)
     toolbox_loaded = Signal(dict)
     toolbox_result = Signal(dict)
     toolbox_status = Signal(dict)
+    llm_tested = Signal(dict)
 
-    def __init__(self, force_offline: bool = False, auto_connect: bool = True) -> None:
+    def __init__(self, force_offline=False, auto_connect=False):
         super().__init__()
         self.force_offline = force_offline
         self.auto_connect = auto_connect
-        self._loop: asyncio.AbstractEventLoop | None = None
+        self._loop = None
         self._closing = threading.Event()
         self._stop = asyncio.Event()
-        self._mcp: CatiaMCPClient | None = None
-        self._runner: WingAgentRunner | None = None
-        self._checker = RuleChecker()
         self._operations = asyncio.Lock()
-        self._native_tools: set[str] = set()
+        self._mcp = None
+        self.tools = {}
+        self.connected = False
+        self.target = ""
+        self.pending = None
 
-    def run(self) -> None:
+    def run(self):
         asyncio.run(self._serve())
 
-    async def _serve(self) -> None:
+    async def _serve(self):
+        self._mcp = CatiaMCPClient()
         self._loop = asyncio.get_running_loop()
         try:
             if not self._closing.is_set():
-                await self._serialized(self._async_init())
+                if self.auto_connect:
+                    self.connect_catia()
                 await self._stop.wait()
-        except Exception as exc:
-            self.error_occurred.emit(str(exc))
         finally:
-            # Drain the active operation before closing the stdio task. Stopping
-            # the loop mid-initialization can leave an orphaned MCP subprocess.
             self._loop = None
             async with self._operations:
-                if self._mcp is not None:
-                    await self._mcp.stop()
+                await self._mcp.stop()
 
-    async def _emit(self, evt: dict[str, Any]) -> None:
-        self.event_received.emit(evt)
-
-    async def _async_init(self) -> None:
-        self._mcp = CatiaMCPClient()
-        self._mcp.add_telemetry_callback(self._emit)
-        self._runner = WingAgentRunner(
-            mcp_client=self._mcp,
-            emitter=self._emit,
-            force_offline=self.force_offline,
-        )
-        if self._closing.is_set():
-            return
-        if self.auto_connect:
-            try:
-                await self._mcp.start()
-                await self._mcp.call_tool("connect_catia", {"ensure_visible": True})
-            except Exception as exc:
-                self.error_occurred.emit(f"CATIA 启动/连接提示: {exc}")
-        await self._refresh_status_async()
-
-    def shutdown(self) -> bool:
+    def shutdown(self):
         self._closing.set()
         loop = self._loop
         if loop and loop.is_running():
             loop.call_soon_threadsafe(self._stop.set)
-        return self.wait(3000)
+        return self.wait(2500)
 
-    async def _serialized(self, coro: Any) -> None:
-        # A manual operation must not interleave with a design run or rollback.
+    async def _serialized(self, coro):
         async with self._operations:
             if self._closing.is_set():
                 coro.close()
-            else:
+                return
+            try:
                 await coro
+            except Exception as exc:
+                self.error_occurred.emit(self._error(exc))
 
-    def _submit(self, coro: Any) -> bool:
+    @staticmethod
+    def _error(exc):
+        text = str(exc)
+        if not text or "task group" in text.lower() or "connection closed" in text.lower():
+            return "无法连接外部服务。请在设置中选择安装了 catia-v5-mcp-server 的 Python 解释器。"
+        return text
+
+    def _submit(self, coro):
         loop = self._loop
-        if not self._closing.is_set() and loop and loop.is_running():
+        if loop and not self._closing.is_set() and loop.is_running():
             asyncio.run_coroutine_threadsafe(self._serialized(coro), loop)
             return True
         coro.close()
+        self.error_occurred.emit("后台暂时不可用，请稍后重试。")
         return False
 
-    def load_toolbox(self) -> None:
+    def _status(self):
+        self.toolbox_status.emit({"connected": self.connected, "active_doc": self.target})
+
+    async def _catalog(self, refresh=False):
+        if refresh or not self.tools or not self._mcp.is_started:
+            definitions = await self._mcp.list_tool_definitions()
+            self.tools = {t["name"]: t for t in definitions if t["name"].startswith("catia_")}
+            if not self.tools:
+                raise ValueError("外部服务没有返回 CATIA 工具，请检查解释器设置。")
+        return list(self.tools.values())
+
+    async def _call(self, name, args):
+        if name not in self.tools:
+            raise ValueError(f"外部服务没有提供 {name}。")
+        planner.validate_arguments(self.tools[name], args)
+        result = await self._mcp.call_tool(name, args)
+        if result.get("ok") is False:
+            if result.get("code") == "TRANSPORT_ERROR" or name == "catia_connect":
+                self.connected, self.target = False, ""
+                self._status()
+            raise ValueError(result.get("error") or result.get("message") or f"{name} 执行失败")
+        self.connected = name != "catia_disconnect"
+        if not self.connected:
+            self.target = ""
+        return result
+
+    async def _active(self):
+        info = await self._call("catia_get_active_document_info", {})
+        data = info.get("data") or info
+        name = data.get("name", "")
+        path = data.get("path", "")
+        self.target = path if path and path != "unsaved" else name
+        if not self.target:
+            raise ValueError("无法确认当前文档。请在 CATIA 中激活目标文档。")
+        return self.target
+
+    async def _refresh_target(self):
+        self.target = ""
+        if self.connected:
+            try:
+                await self._active()
+            except ValueError:
+                pass
+        self._status()
+
+    async def _check_target(self, expected):
+        if not expected:
+            raise ValueError("请先连接 CATIA，激活目标文档后刷新工具箱。")
+        active = await self._active()
+        if expected != active:
+            self._status()
+            raise ValueError("当前文档已切换，请核对目标后重新提交。")
+
+    def connect_catia(self):
+        self._submit(self._connect())
+
+    async def _connect(self):
+        try:
+            await self._catalog()
+            await self._call("catia_connect", {})
+            await self._refresh_target()
+        finally:
+            self._status()
+
+    def reset_session(self):
+        self._submit(self._reset())
+
+    async def _reset(self):
+        await self._mcp.stop()
+        self._mcp = CatiaMCPClient()
+        self.connected, self.target, self.tools, self.pending = False, "", {}, None
+        self._status()
+
+    def load_toolbox(self):
         if not self._submit(self._load_toolbox_async()):
-            self.toolbox_loaded.emit({"error": "后台正在启动，请稍后刷新。"})
+            self.toolbox_loaded.emit({"error": "请重试。"})
 
-    def run_native_tool(self, name: str, arguments: dict, confirmed_doc: str | None = None) -> None:
-        if not self._submit(self._run_native_tool_async(name, arguments, confirmed_doc)):
-            self.toolbox_result.emit({"ok": False, "error": "后台尚未就绪，请重新打开工具箱。"})
-
-    async def _toolbox_status(self) -> dict:
+    async def _load_toolbox_async(self):
         try:
-            status = await self._mcp.call_tool("get_status", {})
-        except Exception as exc:
-            status = {"connected": False, "error": str(exc)}
-        self.toolbox_status.emit(status)
-        return status
-
-    async def _load_toolbox_async(self) -> None:
-        self._native_tools.clear()
-        try:
-            tools = await self._mcp.list_tool_definitions()
-            self._native_tools = {t["name"] for t in tools if t["name"].startswith("catia_")}
-            await self._toolbox_status()
+            tools = await self._catalog(refresh=True)
+            await self._refresh_target()
             self.toolbox_loaded.emit({"tools": tools})
         except Exception as exc:
-            self.toolbox_loaded.emit({"error": str(exc)})
+            self.toolbox_loaded.emit({"error": self._error(exc)})
 
-    async def _run_native_tool_async(
-        self, name: str, arguments: dict, confirmed_doc: str | None,
-    ) -> None:
+    def run_native_tool(self, name, arguments, confirmed_doc=None):
+        if not self._submit(self._run_native_tool_async(name, arguments, confirmed_doc)):
+            self.toolbox_result.emit({"ok": False, "error": "请重试。"})
+
+    async def _run_native_tool_async(self, name, arguments, confirmed_doc):
         try:
-            if name not in self._native_tools:
-                raise ValueError("只能手动调用当前工具清单中的 catia_* 工具。")
-            if name not in READ_ONLY_TOOLS:
+            if self.pending:
+                raise ValueError("请先处理对话里的待确认操作。")
+            if name not in self.tools:
+                raise ValueError("工具不可用，请刷新。")
+            if name not in READ_ONLY_TOOLS and name not in {"catia_connect", "catia_disconnect"}:
                 if confirmed_doc is None:
-                    raise ValueError("操作未经确认，未执行。")
-                status = await self._toolbox_status()
-                if not status.get("connected"):
-                    raise ValueError("CATIA 尚未连接，请先运行 catia_connect。")
-                if (status.get("active_doc_path") or status.get("active_doc") or "") != confirmed_doc:
-                    raise ValueError("当前文档已切换，操作已取消。请核对文档后重新确认。")
-            result = await self._mcp.call_tool(name, arguments)
+                    raise ValueError("需要先确认操作。")
+                if name not in planner.NEW_DOCS:
+                    await self._check_target(confirmed_doc)
+            result = await self._call(name, arguments)
+            await self._refresh_target()
         except Exception as exc:
-            result = {"ok": False, "error": str(exc)}
-        else:
-            if name == "catia_disconnect" and result.get("ok"):
-                self.toolbox_status.emit({"connected": False})
-            else:
-                await self._toolbox_status()
+            result = {"ok": False, "error": self._error(exc)}
         self.toolbox_result.emit(result)
 
-    def refresh_status(self) -> None:
-        self._submit(self._refresh_status_async())
+    def _emit(self, kind, **kwargs):
+        self.event_received.emit({"type": kind, **kwargs})
 
-    def connect_catia(self) -> None:
-        self._submit(self._connect_catia_async())
+    def send_query(self, query, context=None, attachment=""):
+        self._submit(self._plan(query, context or [], attachment))
 
-    def send_query(self, query: str) -> None:
-        self._submit(self._send_query_async(query))
+    async def _plan(self, query, context, attachment):
+        if self.pending:
+            raise ValueError("请先确认或取消上一个方案。")
+        llm = load_settings()["llm"]
+        if attachment and query == "打开选中的文档":
+            raw = {"steps": []}
+        elif self.force_offline or llm["demo_mode"]:
+            raw = planner.offline(query, bool(attachment))
+        else:
+            raw = await asyncio.to_thread(planner.online, query, await self._catalog(), context, attachment, llm)
+        if isinstance(raw, dict) and raw.get("answer") and not raw.get("steps"):
+            self._emit("answer", text=str(raw["answer"]))
+            return
+        plan = planner.prepare(raw, await self._catalog(), attachment)
+        steps = plan["steps"]
+        if all(s["tool"] in READ_ONLY_TOOLS for s in steps):
+            await self._execute(steps, "")
+            return
+        first = steps[0]["tool"]
+        target = ""
+        if first not in planner.NEW_DOCS or first == "catia_new_drawing" and len(steps) > 1:
+            target = await self._active()
+            self._status()
+        self.pending = (steps, target)
+        self._emit("approval", steps=steps, target=target or (attachment if first == "catia_open_document" else "新文档"))
 
-    def submit_decision(self, run_id: str, action: str, feedback: str = "") -> None:
-        self._submit(self._submit_decision_async(run_id, action, feedback))
+    def decide(self, approved):
+        self._submit(self._decide(approved))
 
-    def list_versions(self, part_name: str = "") -> None:
-        self._submit(self._list_versions_async(part_name))
+    async def _decide(self, approved):
+        if not self.pending:
+            raise ValueError("方案已失效，请重新提交。")
+        steps, target = self.pending
+        self.pending = None
+        if not approved:
+            self._emit("answer", text="已取消，未执行方案。")
+            return
+        await self._execute(steps, target)
 
-    def rollback_version(self, part_name: str, version_id: str) -> None:
-        self._submit(self._rollback_async(part_name, version_id))
+    async def _execute(self, steps, target):
+        replies, files = [], []
+        source = ""
+        for index, item in enumerate(steps, 1):
+            if self._closing.is_set():
+                return
+            name, args = item["tool"], dict(item["arguments"])
+            self._emit("progress", text=f"{index} / {len(steps)}   {item['label']}")
+            try:
+                if target:
+                    await self._check_target(target)
+                if name == "catia_new_drawing" and target:
+                    source = Path(target).name
+                if name == "catia_drawing_add_view" and source:
+                    args.setdefault("part_name", source)
+                output = Path(args["file_path"]) if name in planner.OUTPUTS else None
+                if output and output.exists():
+                    raise ValueError("输出文件已存在，请重新生成方案。")
+                result = await self._call(name, args)
+                if output:
+                    if not output.is_file() or not output.stat().st_size:
+                        raise ValueError("没有找到有效输出文件，请在 CATIA 中核对。")
+                    files.append(str(output))
+                if name in planner.NEW_DOCS or name == "catia_save_document":
+                    target = await self._active()
+                    if name == "catia_open_document" and Path(target) != Path(args["file_path"]):
+                        raise ValueError("当前文件与选择的文件不匹配。")
+                if name in READ_ONLY_TOOLS:
+                    replies.append(_describe(result))
+            except Exception as exc:
+                details = f"第 {index} 步「{item['label']}」停止。{self._error(exc)}"
+                if index > 1:
+                    details += "\n之前的操作可能已生效，请检查 CATIA。"
+                self._emit("answer", text=details, files=files)
+                self._status()
+                return
+        await self._refresh_target()
+        if not replies or len(replies) != len(steps):
+            replies.insert(0, f"已完成 {len(steps)} 步操作。" + (f"当前文档为 {Path(self.target).name}。" if self.target else ""))
+        self._emit("answer", text="\n\n".join(replies), files=files)
 
-    def import_part(self, source_file: str) -> None:
-        self._submit(self._import_part_async(source_file))
+    def test_llm(self, settings):
+        self._submit(self._test_llm(settings))
 
-    def test_llm(self) -> None:
-        self._submit(self._test_llm_async())
-
-    async def _refresh_status_async(self) -> None:
-        assert self._mcp is not None and self._runner is not None
-        settings = load_settings()
-        catia_st: dict[str, Any] = {"connected": False, "caption": "", "docs_open": 0}
+    async def _test_llm(self, settings):
+        def probe():
+            from openai import OpenAI
+            with OpenAI(api_key=settings["api_key"], base_url=settings["base_url"], timeout=20, max_retries=0) as client:
+                client.chat.completions.create(model=settings["model"], messages=[{"role": "user", "content": "OK"}],
+                                               max_tokens=16)
         try:
-            catia_st = await self._mcp.call_tool("get_status", {})
+            await asyncio.to_thread(probe)
+            self.llm_tested.emit({"ok": True})
         except Exception as exc:
-            catia_st["error"] = str(exc)
-
-        catalog = self._runner.load_catalog()
-        parts = catalog.get("parts", {})
-        total_params = sum(int(p.get("numeric_parameter_count", 0)) for p in parts.values())
-        rules = self._checker.load_rules()
-        versions_dir = resolve_path(settings["paths"]["versions_dir"])
-        version_count = len(list(versions_dir.rglob("v*.json"))) if versions_dir.exists() else 0
-        rag_stats = self._runner.rag.stats()
-        kg_stats = self._runner.kg.stats()
-
-        self.status_updated.emit(
-            {
-                "app_name": settings.get("app", {}).get("name", "WingMind · 翼智"),
-                "catia": catia_st,
-                "llm_mode": self._runner.llm.active_mode(),
-                "llm_key_configured": bool((settings.get("llm", {}).get("api_key") or "").strip()),
-                "deepseek_model": settings.get("llm", {}).get("model", "deepseek-flash"),
-                "counts": {
-                    "parts": len(parts),
-                    "parameters": total_params,
-                    "rules": len(rules),
-                    "versions": version_count,
-                    "knowledge": rag_stats.get("total_chunks", 0),
-                    "kg_cases": kg_stats.get("design_cases", 0),
-                    "kg_nodes": kg_stats.get("total_nodes", 0),
-                },
-            }
-        )
-
-    async def _connect_catia_async(self) -> None:
-        assert self._mcp is not None
-        try:
-            await self._mcp.call_tool("connect_catia", {"ensure_visible": True})
-        except Exception as exc:
-            self.error_occurred.emit(str(exc))
-        await self._refresh_status_async()
-
-    async def _send_query_async(self, query: str) -> None:
-        assert self._runner is not None
-        try:
-            await self._runner.start_run(query)
-        except Exception as exc:
-            self.error_occurred.emit(str(exc))
-            self.event_received.emit({"type": "run_finished", "run_id": "", "state": {"error": str(exc)}})
-        await self._refresh_status_async()
-
-    async def _submit_decision_async(self, run_id: str, action: str, feedback: str) -> None:
-        assert self._runner is not None
-        try:
-            await self._runner.resume_run(run_id, action=action, feedback=feedback)
-        except Exception as exc:
-            self.error_occurred.emit(str(exc))
-            self.event_received.emit({"type": "run_finished", "run_id": run_id, "state": {"error": str(exc)}})
-        await self._refresh_status_async()
-        await self._list_versions_async("")
-
-    async def _list_versions_async(self, part_name: str) -> None:
-        assert self._mcp is not None
-        try:
-            res = await self._mcp.call_tool("list_versions", {"part_name": part_name})
-            self.versions_loaded.emit(res.get("versions", []))
-        except Exception as exc:
-            self.error_occurred.emit(str(exc))
-
-    async def _rollback_async(self, part_name: str, version_id: str) -> None:
-        assert self._mcp is not None
-        try:
-            res = await self._mcp.call_tool(
-                "rollback_version",
-                {"part_name": part_name, "version_id": version_id},
-            )
-            self.event_received.emit({"type": "rollback_done", "result": res})
-        except Exception as exc:
-            self.error_occurred.emit(str(exc))
-        await self._refresh_status_async()
-        await self._list_versions_async("")
-
-    async def _test_llm_async(self) -> None:
-        assert self._runner is not None
-        res = await asyncio.to_thread(self._runner.llm.test_connection)
-        self.llm_tested.emit(res)
-
-    async def _import_part_async(self, source_file: str) -> None:
-        assert self._mcp is not None and self._runner is not None
-        try:
-            res = await self._mcp.call_tool("import_external_part", {"source_file": source_file})
-            if res.get("ok"):
-                pname = res.get("part_name", "")
-                self._runner.last_active_part = pname
-                if pname:
-                    self._runner.kg.sync_part(
-                        part_name=pname,
-                        display_name=res.get("display_name", pname),
-                        category="外部导入",
-                        parameters=res.get("param_map") or [],
-                        measure=res.get("measure") or {},
-                    )
-                    self._runner.rag.ensure_indexed()
-                    self.event_received.emit({"type": "kg_updated", "kg_stats": self._runner.kg.stats()})
-            self.event_received.emit({"type": "part_imported", "result": res})
-        except Exception as exc:
-            self.error_occurred.emit(str(exc))
-        await self._refresh_status_async()
+            self.llm_tested.emit({"ok": False, "error": self._error(exc)})

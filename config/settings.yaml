@@ -1,44 +1,21 @@
 app:
-  name: "WingMind · 翼智"
-
+  name: CATIAgent
+  theme: system
 llm:
-  provider: "deepseek"
-  base_url: "https://api.deepseek.com"
-  model: "deepseek-flash"
+  base_url: https://api.deepseek.com
+  model: deepseek-flash
   demo_mode: true
-  temperature: 0.1
-
-agent:
-  max_retries: 3
-  require_human_approval: true
-
 paths:
-  source_models_dir: "动力翼段catia文件"
-  working_copy_dir: "workspace/working_copy/动力翼段catia文件"
-  generated_dir: "workspace/generated"
-  imported_dir: "workspace/imported"
-  assembly_name: "wing_iyi.CATProduct"
-  versions_dir: "workspace/versions"
-  previews_dir: "workspace/previews"
-  catalog_path: "workspace/catalog/model_catalog.json"
-  history_dir: "workspace/history"
-  logs_dir: "workspace/logs"
-  param_map_dir: "config/param_map"
-  rules_path: "config/rules/rules.yaml"
-  knowledge_docs_dir: "backend/knowledge/docs"
-  chroma_dir: "workspace/chroma_db"
-  kg_path: "workspace/kg/wingmind_kg.json"
-  voice_cache_dir: "workspace/voice_cache"
-  whisper_models_dir: "workspace/models/whisper"
-
-material_default:
-  name: "7075-T6 Aluminum"
-  density_kg_m3: 2810.0
-
+  logs_dir: workspace/logs
+  chats_dir: workspace/chats
+  exports_dir: workspace/exports
+  generated_dir: workspace/generated
+  voice_cache_dir: workspace/voice_cache
+  whisper_models_dir: workspace/models/whisper
 voice:
   tts_enabled: false
-  auto_send: true
-  tts_engine: "sapi"
-  tts_voice: "zh-CN-XiaoxiaoNeural"
-  whisper_model: "base"
-  language: "zh"
+  auto_send: false
+  tts_engine: sapi
+  tts_voice: zh-CN-XiaoxiaoNeural
+  whisper_model: base
+  language: zh

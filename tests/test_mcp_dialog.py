@@ -16,7 +16,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from PySide6.QtCore import QObject, QTimer, Signal  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QPlainTextEdit, QPushButton  # noqa: E402
 
-from desktop.theme import DARK_AVIATION_QSS  # noqa: E402
+from desktop.theme import apply_theme  # noqa: E402
 from desktop.widgets.mcp_dialog import MCPDialog  # noqa: E402
 
 
@@ -32,7 +32,7 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {"save": {"type": "boolean", "default": False}}}},
     {"name": "catia_disconnect", "description": "Disconnect.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "create_solid_part", "description": "WingMind design workflow.",
+    {"name": "other_service", "description": "Unrelated service.",
      "inputSchema": {"type": "object", "properties": {}}},
 ]
 STATUS = {"connected": True, "active_doc": "Wheel.CATPart"}
@@ -55,7 +55,7 @@ class FakeWorker(QObject):
 @pytest.fixture(scope="module")
 def app():
     instance = QApplication.instance() or QApplication([])
-    instance.setStyleSheet(DARK_AVIATION_QSS)
+    apply_theme("dark")
     return instance
 
 
@@ -71,13 +71,12 @@ def dialog(app):
     app.processEvents()
 
 
-def test_read_only_and_high_level_routes(dialog):
-    assert dialog.tools.count() == 5 and "Wheel.CATPart" in dialog.context.text()
-    dialog.category.setCurrentText("翼智工作流")
+def test_read_only_and_external_routes(dialog):
+    assert dialog.windowTitle() == "MCP 工具箱"
+    assert dialog.tools.count() == 4 and "Wheel.CATPart" in dialog.context.text()
+    assert "other_service" not in dialog.definitions
+    dialog.category.setCurrentText("连接")
     assert dialog.tools.count() == 1
-    assert not dialog.execute_btn.isEnabled()
-    dialog._execute()
-    dialog.worker.run_native_tool.assert_not_called()
     dialog.category.setCurrentText("只读")
     dialog.search.setText("documents")
     assert dialog.tools.count() == 1
@@ -90,35 +89,6 @@ def test_read_only_and_high_level_routes(dialog):
     dialog.worker.toolbox_result.emit(payload)
     assert json.loads(dialog.result.toPlainText()) == payload
     assert dialog.execute_btn.isEnabled()
-
-
-def test_toolbox_reopens_in_same_main_window_session(app, monkeypatch):
-    from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QWidget
-    from desktop import main_window
-
-    worker = FakeWorker()
-    worker.start, worker.shutdown = Mock(), Mock()
-    monkeypatch.setattr(main_window, "AgentWorker", lambda **kwargs: worker)
-    monkeypatch.setattr(main_window, "VoiceController", lambda parent: Mock())
-    for tab in ("CockpitTab", "ModelsTab", "KnowledgeTab", "VersionsTab", "SettingsTab"):
-        monkeypatch.setattr(main_window, tab, QWidget)
-    monkeypatch.setattr(main_window.MainWindow, "_wire_signals", lambda self: None)
-    win = main_window.MainWindow(force_offline=True, auto_connect=False)
-    assert win.tabs.count() == 5
-    assert win.tabs.cornerWidget(Qt.Corner.TopRightCorner) is win.btn_mcp
-    win.btn_mcp.click()
-    first = win._toolbox
-    assert first.worker is worker and first.tools.count() == len(TOOLS)
-    first.close()
-    win.btn_mcp.click()
-    assert win._toolbox is first and first.isVisible()
-    first.close()
-    win.close()
-    worker.start.assert_called_once()
-    worker.shutdown.assert_called_once()
-    win.deleteLater()
-    app.processEvents()
 
 
 def test_filters_json_validation_and_confirmation(dialog, monkeypatch):
@@ -176,21 +146,23 @@ def test_worker_uses_session_and_checks_current_target(app):
         worker = AgentWorker(force_offline=True, auto_connect=False)
         client = Mock()
         worker._mcp = client
-        client.list_tool_definitions = AsyncMock(return_value=TOOLS)
-        client.call_tool = AsyncMock(side_effect=lambda name, args: STATUS if name == "get_status" else {"ok": True})
+        client.list_tool_definitions = AsyncMock(return_value=[
+            *TOOLS, {"name": "catia_get_active_document_info", "inputSchema": {"type": "object"}},
+        ])
+        client.call_tool = AsyncMock(side_effect=lambda name, args: {"name": "Wheel.CATPart"} if name == "catia_get_active_document_info" else {"ok": True})
         results, states = [], []
         worker.toolbox_result.connect(results.append)
         worker.toolbox_status.connect(states.append)
         await worker._load_toolbox_async()
         client.list_tool_definitions.assert_awaited_once()
         client.call_tool.reset_mock()
-        for name in ("catia_unregistered", "create_solid_part", "catia_pad"):
+        for name in ("catia_unregistered", "other_service", "catia_pad"):
             await worker._run_native_tool_async(name, {}, None)
             assert results[-1]["ok"] is False
         client.call_tool.assert_not_awaited()
         await worker._run_native_tool_async("catia_pad", {"height": 4}, "Other.CATPart")
         assert "已切换" in results[-1]["error"]
-        client.call_tool.assert_awaited_once_with("get_status", {})
+        client.call_tool.assert_awaited_once_with("catia_get_active_document_info", {})
         await worker._run_native_tool_async("catia_pad", {"height": 4}, "Wheel.CATPart")
         client.call_tool.assert_any_await("catia_pad", {"height": 4})
         assert results[-1]["ok"]

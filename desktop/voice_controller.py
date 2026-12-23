@@ -60,7 +60,8 @@ class VoiceController(QObject):
 
         self._player: Any = None
         self._audio_out: Any = None
-        self._init_media_player()
+        self._closing = False
+        self._play_when_ready = False
 
     def _init_media_player(self) -> None:
         try:
@@ -124,6 +125,8 @@ class VoiceController(QObject):
                 self.toggle_recording(False)
 
     def _on_asr_completed(self, res: dict[str, Any]) -> None:
+        if self._closing:
+            return
         self.asr_busy_changed.emit(False, "")
         if not res.get("ok"):
             self.voice_error.emit(str(res.get("error", "语音识别失败")))
@@ -143,19 +146,26 @@ class VoiceController(QObject):
             self.speak_text(speech)
 
     def test_tts(self) -> None:
-        self.speak_text("你好，我是翼智三维 CAD 多智能体系统，语音播报工作正常。")
+        self.speak_text("你好，我是 CATIAgent，你的 CATIA V5 设计助手。语音播报正常。")
 
     def speak_text(self, text: str) -> None:
         clean = format_for_speech(text)
-        if not clean:
+        if not clean or self._closing:
+            return
+        if self._tts_thread is not None and self._tts_thread.isRunning():
             return
         self.stop_speaking()
+        if self._player is None:
+            self._init_media_player()
+        self._play_when_ready = True
         self.tts_speaking_changed.emit(True)
         self._tts_thread = _TTSThread(self.synthesizer, clean)
         self._tts_thread.completed.connect(self._on_tts_ready)
         self._tts_thread.start()
 
     def _on_tts_ready(self, res: dict[str, Any]) -> None:
+        if not self._play_when_ready or self.sender() is not self._tts_thread:
+            return
         if not res.get("ok"):
             self.tts_speaking_changed.emit(False)
             return
@@ -170,6 +180,7 @@ class VoiceController(QObject):
         self.tts_speaking_changed.emit(False)
 
     def stop_speaking(self) -> None:
+        self._play_when_ready = False
         if self._player is not None:
             try:
                 self._player.stop()
@@ -177,10 +188,9 @@ class VoiceController(QObject):
                 pass
         self.tts_speaking_changed.emit(False)
 
-    def shutdown(self) -> None:
+    def shutdown(self) -> bool:
+        self._closing = True
         self._rec_timer.stop()
         self.recorder.abort()
         self.stop_speaking()
-        for t in (self._asr_thread, self._tts_thread):
-            if t is not None and t.isRunning():
-                t.wait(2000)
+        return all(t is None or t.wait(150) for t in (self._asr_thread, self._tts_thread))

@@ -1,223 +1,167 @@
-from __future__ import annotations
-
-from typing import Any
+from pathlib import Path
 
 from dotenv import set_key
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
-    QCheckBox,
-    QComboBox,
-    QFormLayout,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QPushButton,
-    QSpinBox,
-    QVBoxLayout,
-    QWidget,
+    QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
+    QLineEdit, QMessageBox, QPushButton, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from backend.config import ENV_PATH, load_settings
+from backend import config
+from desktop.theme import apply_theme
+from desktop.widgets.cockpit_tab import label
 
 
-class SettingsTab(QWidget):
-    settings_saved = Signal()
-    test_llm_requested = Signal()
-    test_tts_requested = Signal()
+class SettingsDialog(QDialog):
+    saved = Signal(bool)
+    test_tts = Signal()
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, worker, parent=None):
         super().__init__(parent)
-        self._build_ui()
-        self.load_from_env()
+        self.setWindowTitle("设置")
+        self.setMinimumWidth(555)
+        self.settings = settings = config.load_settings()
+        self.initial_theme = settings["app"]["theme"]
+        box = QVBoxLayout(self)
+        box.setContentsMargins(22, 18, 22, 18)
+        box.setSpacing(18)
+        self.tabs = QTabWidget()
+        box.addWidget(self.tabs)
 
-    def _build_ui(self) -> None:
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(16, 16, 16, 16)
+        def page(title):
+            widget = QWidget()
+            form = QFormLayout(widget)
+            form.setContentsMargins(4, 18, 4, 10)
+            form.setVerticalSpacing(14)
+            form.setHorizontalSpacing(18)
+            self.tabs.addTab(widget, title)
+            return form
 
-        card = QFrame()
-        card.setProperty("class", "PanelCard")
-        card.setMaximumWidth(720)
-        lay = QVBoxLayout(card)
-        lay.setContentsMargins(18, 18, 18, 18)
-        lay.setSpacing(14)
+        def note(form, text):
+            tip = label(text)
+            tip.setWordWrap(True)
+            form.addRow(tip)
 
-        title = QLabel("⚙️ 系统与大模型配置")
-        title.setStyleSheet("font-size:15px;font-weight:700;")
-        lay.addWidget(title)
+        general = page("通用")
+        self.theme = QComboBox()
+        for title, name in [("跟随系统", "system"), ("浅色", "light"), ("深色", "dark")]:
+            self.theme.addItem(title, name)
+        self.theme.setCurrentIndex(max(0, self.theme.findData(self.initial_theme)))
+        self.theme.currentIndexChanged.connect(lambda: apply_theme(self.theme.currentData()))
+        general.addRow("外观", self.theme)
+        self.python = QLineEdit(settings["mcp_python"])
+        select = QPushButton("选择…")
+        select.clicked.connect(self._browse)
+        exe = QHBoxLayout()
+        exe.addWidget(self.python, 1)
+        exe.addWidget(select)
+        general.addRow("MCP Python", exe)
+        note(general, "选择已安装 catia-v5-mcp-server 的 python.exe。更换后会断开当前工具会话，CATIA 文档将保持打开。")
+        note(general, "Enter 发送   ·   Shift+Enter 换行   ·   Ctrl+N 新对话   ·   Ctrl+O 选择文件")
+        model = page("对话")
+        llm = settings["llm"]
+        self.mode = QComboBox()
+        self.mode.addItems(["本地模式", "在线模式"])
+        self.mode.setCurrentIndex(int(not llm["demo_mode"]))
+        self.model = QLineEdit(llm["model"])
+        self.url = QLineEdit(llm["base_url"])
+        self.key = QLineEdit(llm["api_key"])
+        self.key.setEchoMode(QLineEdit.EchoMode.Password)
+        model.addRow("运行模式", self.mode)
+        model.addRow("模型", self.model)
+        model.addRow("服务地址", self.url)
+        model.addRow("API Key", self.key)
+        note(model, "本地模式支持常用指令。在线模式会向所选服务发送需求、最近对话、附件名和工具说明，可能产生费用。")
+        self.probe = QPushButton("测试连接")
+        self.probe.clicked.connect(lambda: self._test(worker))
+        worker.llm_tested.connect(self._tested)
+        model.addRow("", self.probe)
+        speech = page("语音")
+        voice = settings["voice"]
+        self.speak = QCheckBox("自动播报回答")
+        self.speak.setChecked(voice["tts_enabled"])
+        self.auto = QCheckBox("语音转写后直接发送")
+        self.auto.setChecked(voice["auto_send"])
+        self.engine = QComboBox()
+        self.engine.addItems(["sapi", "edge-tts"])
+        self.engine.setCurrentText(voice["tts_engine"])
+        self.voice = QLineEdit(voice["tts_voice"])
+        self.whisper = QLineEdit(voice["whisper_model"])
+        speech.addRow(self.speak)
+        speech.addRow(self.auto)
+        speech.addRow("语音引擎", self.engine)
+        speech.addRow("在线音色", self.voice)
+        speech.addRow("Whisper 模型", self.whisper)
+        note(speech, "SAPI 使用 Windows 本地语音。Edge TTS 需要联网。首次录音可能需要下载识别模型。")
+        test = QPushButton("试听已保存的音色")
+        test.clicked.connect(self.test_tts)
+        speech.addRow("", test)
+        actions = QHBoxLayout()
+        actions.addStretch()
+        cancel = QPushButton("取消")
+        cancel.clicked.connect(self.reject)
+        save = QPushButton("保存")
+        save.setObjectName("PrimaryBtn")
+        save.clicked.connect(self._save)
+        actions.addWidget(cancel)
+        actions.addWidget(save)
+        box.addLayout(actions)
+        self.initial_values = self._values()
 
-        form = QFormLayout()
-        form.setSpacing(12)
+    def _browse(self):
+        path, _ = QFileDialog.getOpenFileName(self, "选择 MCP 解释器", self.python.text(), "Python (python.exe)")
+        if path:
+            self.python.setText(path)
 
-        self.mode_badge = QLabel("离线演示模式")
-        self.mode_badge.setProperty("class", "PillWarn")
-        form.addRow("当前模式", self.mode_badge)
+    def _test(self, worker):
+        self.probe.setEnabled(False)
+        self.probe.setText("测试中…")
+        worker.test_llm({"base_url": self.url.text().strip(), "model": self.model.text().strip(),
+                         "api_key": self.key.text().strip()})
 
-        self.api_key_input = QLineEdit()
-        self.api_key_input.setEchoMode(QLineEdit.EchoMode.Password)
-        form.addRow("DeepSeek API Key", self.api_key_input)
+    def _tested(self, result):
+        self.probe.setEnabled(True)
+        self.probe.setText("连接正常" if result["ok"] else "重新测试")
+        if not result["ok"]:
+            QMessageBox.warning(self, "连接失败", result["error"])
 
-        self.model_combo = QComboBox()
-        self.model_combo.setEditable(True)
-        self.model_combo.addItems(["deepseek-flash", "deepseek-v4-pro"])
-        form.addRow("DeepSeek 模型", self.model_combo)
+    def reject(self):
+        apply_theme(self.initial_theme)
+        super().reject()
 
-        self.chk_demo_mode = QCheckBox("启用离线演示模式（不调用云端 API，不消耗额度）")
-        form.addRow("离线演示模式", self.chk_demo_mode)
+    def _values(self):
+        return {
+            "CATIAGENT_THEME": self.theme.currentData(),
+            "CATIAGENT_DEMO_MODE": not self.mode.currentIndex(),
+            "DEEPSEEK_MODEL": self.model.text().strip(),
+            "DEEPSEEK_BASE_URL": self.url.text().strip(),
+            "DEEPSEEK_API_KEY": self.key.text().strip(),
+            "CATIAGENT_VOICE_TTS_ENABLED": self.speak.isChecked(),
+            "CATIAGENT_VOICE_AUTO_SEND": self.auto.isChecked(),
+            "CATIAGENT_VOICE_TTS_ENGINE": self.engine.currentText(),
+            "CATIAGENT_VOICE_TTS_VOICE": self.voice.text().strip(),
+            "CATIAGENT_WHISPER_MODEL": self.whisper.text().strip(),
+        }
 
-        self.chk_human_approval = QCheckBox("写入 CATIA 前暂停等待人工确认")
-        form.addRow("人在回路确认", self.chk_human_approval)
-
-        self.spin_retries = QSpinBox()
-        self.spin_retries.setRange(1, 10)
-        self.spin_retries.setMaximumWidth(100)
-        form.addRow("最大重试轮次", self.spin_retries)
-
-        lay.addLayout(form)
-
-        btn_row = QHBoxLayout()
-        self.btn_save = QPushButton("💾 保存配置到 .env")
-        self.btn_save.setObjectName("PrimaryBtn")
-        self.btn_save.clicked.connect(self._save)
-
-        self.btn_test = QPushButton("🔌 测试 DeepSeek 连通性")
-        self.btn_test.clicked.connect(self._on_test_clicked)
-
-        self.msg_lbl = QLabel("")
-        btn_row.addWidget(self.btn_save)
-        btn_row.addWidget(self.btn_test)
-        btn_row.addWidget(self.msg_lbl, 1)
-        lay.addLayout(btn_row)
-
-        outer.addWidget(card)
-
-        # ---- Voice Settings Card ----
-        vcard = QFrame()
-        vcard.setProperty("class", "PanelCard")
-        vcard.setMaximumWidth(720)
-        vlay = QVBoxLayout(vcard)
-        vlay.setContentsMargins(18, 18, 18, 18)
-        vlay.setSpacing(12)
-
-        vtitle = QLabel("🎙️ 语音交互配置 (Faster-Whisper + Edge-TTS)")
-        vtitle.setStyleSheet("font-size:15px;font-weight:700;")
-        vlay.addWidget(vtitle)
-
-        vform = QFormLayout()
-        vform.setSpacing(10)
-
-        self.chk_tts_enabled = QCheckBox("任务完成后自动语音播报结果")
-        vform.addRow("语音播报", self.chk_tts_enabled)
-
-        self.chk_voice_auto_send = QCheckBox("语音识别完成后自动发送指令")
-        vform.addRow("自动发送", self.chk_voice_auto_send)
-
-        self.tts_engine_combo = QComboBox()
-        self.tts_engine_combo.addItems(["edge-tts", "sapi"])
-        vform.addRow("TTS 播报引擎", self.tts_engine_combo)
-
-        self.tts_voice_combo = QComboBox()
-        self.tts_voice_combo.setEditable(True)
-        self.tts_voice_combo.addItems(
-            ["zh-CN-XiaoxiaoNeural", "zh-CN-YunxiNeural", "zh-CN-YunjianNeural"]
-        )
-        vform.addRow("Edge-TTS 音色", self.tts_voice_combo)
-
-        self.whisper_model_combo = QComboBox()
-        self.whisper_model_combo.addItems(["base", "tiny", "small"])
-        vform.addRow("Whisper 识别模型", self.whisper_model_combo)
-
-        vlay.addLayout(vform)
-
-        vbtn_row = QHBoxLayout()
-        btn_save_v = QPushButton("💾 保存配置到 .env")
-        btn_save_v.setObjectName("PrimaryBtn")
-        btn_save_v.clicked.connect(self._save)
-        self.btn_test_tts = QPushButton("🔊 测试语音播报")
-        self.btn_test_tts.clicked.connect(self.test_tts_requested.emit)
-        vbtn_row.addWidget(btn_save_v)
-        vbtn_row.addWidget(self.btn_test_tts)
-        vbtn_row.addStretch(1)
-        vlay.addLayout(vbtn_row)
-
-        outer.addWidget(vcard)
-        outer.addStretch(1)
-
-    def load_from_env(self) -> None:
-        s = load_settings()
-        llm = s.get("llm", {})
-        key = (llm.get("api_key") or "").strip()
-        masked = (key[:6] + "***" + key[-4:]) if len(key) >= 12 else ("***" if key else "")
-        self.api_key_input.clear()
-        self.api_key_input.setPlaceholderText(f"已配置: {masked}" if masked else "sk-...")
-        self.model_combo.setCurrentText(llm.get("model", "deepseek-flash"))
-        demo = bool(llm.get("demo_mode", True))
-        self.chk_demo_mode.setChecked(demo)
-        self.chk_human_approval.setChecked(bool(s.get("agent", {}).get("require_human_approval", True)))
-        self.spin_retries.setValue(int(s.get("agent", {}).get("max_retries", 3)))
-
-        voice = s.get("voice", {})
-        self.chk_tts_enabled.setChecked(bool(voice.get("tts_enabled", True)))
-        self.chk_voice_auto_send.setChecked(bool(voice.get("auto_send", True)))
-        self.tts_engine_combo.setCurrentText(str(voice.get("tts_engine", "edge-tts")))
-        self.tts_voice_combo.setCurrentText(str(voice.get("tts_voice", "zh-CN-XiaoxiaoNeural")))
-        self.whisper_model_combo.setCurrentText(str(voice.get("whisper_model", "base")))
-
-        self._update_mode_badge(bool(key) and not demo)
-
-    def _update_mode_badge(self, online: bool) -> None:
-        self.mode_badge.setText("DeepSeek 在线模式" if online else (
-            "离线演示模式" if self.chk_demo_mode.isChecked() else "DeepSeek 未配置密钥"
-        ))
-        self.mode_badge.setProperty("class", "PillOk" if online else "PillWarn")
-        self.mode_badge.style().unpolish(self.mode_badge)
-        self.mode_badge.style().polish(self.mode_badge)
-
-    def _save(self) -> None:
-        if not ENV_PATH.exists():
-            ENV_PATH.write_text("", encoding="utf-8")
-        new_key = self.api_key_input.text().strip()
-        if new_key:
-            set_key(str(ENV_PATH), "DEEPSEEK_API_KEY", new_key)
-        set_key(str(ENV_PATH), "DEEPSEEK_MODEL", self.model_combo.currentText().strip() or "deepseek-flash")
-        set_key(str(ENV_PATH), "WINGMIND_DEMO_MODE", "true" if self.chk_demo_mode.isChecked() else "false")
-        set_key(
-            str(ENV_PATH),
-            "WINGMIND_REQUIRE_HUMAN_APPROVAL",
-            "true" if self.chk_human_approval.isChecked() else "false",
-        )
-        set_key(str(ENV_PATH), "WINGMIND_MAX_RETRIES", str(self.spin_retries.value()))
-        set_key(
-            str(ENV_PATH),
-            "WINGMIND_VOICE_TTS_ENABLED",
-            "true" if self.chk_tts_enabled.isChecked() else "false",
-        )
-        set_key(
-            str(ENV_PATH),
-            "WINGMIND_VOICE_AUTO_SEND",
-            "true" if self.chk_voice_auto_send.isChecked() else "false",
-        )
-        set_key(str(ENV_PATH), "WINGMIND_VOICE_TTS_ENGINE", self.tts_engine_combo.currentText())
-        set_key(str(ENV_PATH), "WINGMIND_VOICE_TTS_VOICE", self.tts_voice_combo.currentText().strip() or "zh-CN-XiaoxiaoNeural")
-        set_key(str(ENV_PATH), "WINGMIND_WHISPER_MODEL", self.whisper_model_combo.currentText())
-        self.load_from_env()
-        self.msg_lbl.setStyleSheet("color:#22c55e;")
-        self.msg_lbl.setText("已保存 ✓")
-        self.settings_saved.emit()
-
-    def _on_test_clicked(self) -> None:
-        self.btn_test.setEnabled(False)
-        self.msg_lbl.setStyleSheet("color:#9bb0d3;")
-        self.msg_lbl.setText("正在测试 DeepSeek 连通性…")
-        self.test_llm_requested.emit()
-
-    def handle_llm_test_result(self, res: dict[str, Any]) -> None:
-        self.btn_test.setEnabled(True)
-        if res.get("ok"):
-            self.msg_lbl.setStyleSheet("color:#22c55e;")
-            self.msg_lbl.setText(
-                f"连通成功 ({res.get('model')}, {res.get('latency_ms')}ms): {res.get('reply')}"
-            )
-        else:
-            self.msg_lbl.setStyleSheet("color:#ef4444;")
-            self.msg_lbl.setText(f"连接失败: {res.get('error')}")
+    def _save(self):
+        python = self.python.text().strip().strip('"')
+        changed = python != self.settings["mcp_python"]
+        if changed and (not Path(python).is_file() or Path(python).name.lower() != "python.exe"):
+            QMessageBox.warning(self, "设置", "请指定有效的 python.exe。")
+            return
+        # Changing appearance must not persist credentials inherited from the environment.
+        values = {k: v for k, v in self._values().items() if self.initial_values[k] != v}
+        if (self.mode.currentIndex() and not self.key.text().strip()
+                and ({"CATIAGENT_DEMO_MODE", "DEEPSEEK_API_KEY"} & values.keys())):
+            QMessageBox.warning(self, "设置", "在线模式需要 API Key。")
+            return
+        if changed:
+            values["CATIAGENT_MCP_PYTHON"] = Path(python).as_posix()
+        try:
+            for k, v in values.items():
+                set_key(str(config.ENV_PATH), k, str(v).lower() if isinstance(v, bool) else str(v))
+        except OSError as exc:
+            QMessageBox.warning(self, "未能保存", str(exc))
+            return
+        self.saved.emit(changed)
+        self.accept()

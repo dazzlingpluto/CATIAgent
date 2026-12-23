@@ -2,18 +2,26 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
-import sys
 import time
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from backend.config import PROJECT_ROOT, load_settings, resolve_path
-from backend.catia_mcp.registry import WingMindTools
-from catia_mcp.policy import READ_ONLY_TOOLS
+from backend.config import load_settings, resolve_path
+
+
+# Only client-side reads may be retried. Unknown tools always require confirmation.
+READ_ONLY_TOOLS = frozenset({
+    "catia_list_documents", "catia_get_active_document_info", "catia_get_parameters",
+    "catia_get_inertia", "catia_get_bounding_box", "catia_measure_distance",
+    "catia_list_features", "catia_list_bodies", "catia_list_faces", "catia_list_edges",
+    "catia_list_relations", "catia_list_components", "catia_list_constraints",
+    "catia_gsd_list_elements", "catia_sketch_get_geometry", "catia_drawing_list_view_geometry",
+    "catia_kin_get_mechanism_info", "catia_diagnose",
+})
 
 TelemetryCallback = Callable[[dict[str, Any]], Awaitable[None] | None]
 
@@ -31,7 +39,7 @@ class CatiaMCPClient:
         self._session: ClientSession | None = None
         self._lock = asyncio.Lock()
         self._callbacks: list[TelemetryCallback] = []
-        self._python_exe = sys.executable
+        self._python_exe = self.settings["mcp_python"]
 
     def add_telemetry_callback(self, cb: TelemetryCallback) -> None:
         self._callbacks.append(cb)
@@ -55,14 +63,14 @@ class CatiaMCPClient:
         async with self._lock:
             if self._session is not None:
                 return
-            env = os.environ.copy()
-            env["PYTHONPATH"] = str(PROJECT_ROOT)
-            env["PYTHONUTF8"] = "1"
+            if not Path(self._python_exe).is_file():
+                raise FileNotFoundError("请在设置中选择已安装 catia-v5-mcp-server 的 Python 解释器。")
+            # Isolated import prevents a local module or PYTHONPATH shadowing the external server.
             params = StdioServerParameters(
                 command=self._python_exe,
-                args=["-m", "backend.catia_mcp.server"],
-                env=env,
-                cwd=str(PROJECT_ROOT),
+                args=["-I", "-X", "utf8", "-m", "catia_mcp"],
+                cwd=str(self.logs_dir.parent),
+                env={"PYTHONUTF8": "1"},
             )
             # AnyIO scopes must be entered and exited by the same asyncio task.
             # Qt submits startup, tool calls and shutdown from separate tasks.
@@ -70,10 +78,11 @@ class CatiaMCPClient:
             self._shutdown.clear()
             self._owner = asyncio.create_task(self._manage_session(params, ready))
             try:
-                await ready
+                await asyncio.wait_for(ready, timeout=20)
             except BaseException:
                 self._shutdown.set()
-                await self._owner
+                self._owner.cancel()
+                await asyncio.gather(self._owner, return_exceptions=True)
                 self._owner = None
                 raise
 
@@ -99,6 +108,8 @@ class CatiaMCPClient:
                 self._owner = None
 
     async def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+        if not name.startswith("catia_"):
+            raise ValueError("只允许调用外部 CATIA 工具。")
         args = arguments or {}
         t0 = time.perf_counter()
         if self._session is None:
@@ -108,7 +119,7 @@ class CatiaMCPClient:
             result = await self._call_with_session(name, args)
         except Exception as exc:
             await self.stop()
-            if name in READ_ONLY_TOOLS or name in WingMindTools.read_only:
+            if name in READ_ONLY_TOOLS:
                 await self.start()
                 result = await self._call_with_session(name, args)
             else:
@@ -118,8 +129,6 @@ class CatiaMCPClient:
 
         duration_ms = round((time.perf_counter() - t0) * 1000.0, 1)
         ok = bool(result.get("ok", True)) if isinstance(result, dict) else True
-        if "connected" in result and name == "get_status":
-            ok = bool(result["connected"])
 
         event = {
             "type": "mcp_call",
@@ -128,7 +137,7 @@ class CatiaMCPClient:
             "args": args,
             "duration_ms": duration_ms,
             "ok": ok,
-            "summary": _summarize_result(name, result),
+            "summary": _summarize_result(result),
         }
         await self._emit(event)
         return result
@@ -167,7 +176,7 @@ class CatiaMCPClient:
             await self.start()
         assert self._session is not None
         res = await self._session.list_tools()
-        return [t.model_dump(by_alias=True, exclude_none=True) for t in res.tools]
+        return [t.model_dump(by_alias=True, exclude_none=True) for t in res.tools if t.name.startswith("catia_")]
 
 
 def _extract_text(res: Any) -> str:
@@ -178,21 +187,9 @@ def _extract_text(res: Any) -> str:
     return "\n".join(parts)
 
 
-def _summarize_result(name: str, result: dict[str, Any]) -> str:
+def _summarize_result(result: dict[str, Any]) -> str:
     if not isinstance(result, dict):
         return str(result)[:120]
     if result.get("error"):
         return f"ERR: {str(result['error'])[:120]}"
-    if name == "set_parameters" and result.get("ok"):
-        return (
-            f"{result.get('part_name')} -> {result.get('version_id')} "
-            f"(Δmass={result.get('mass_delta_g')}g)"
-        )
-    if name == "measure_part" and result.get("ok"):
-        m = result.get("measure", {})
-        return f"vol={m.get('volume_cm3')}cm³, mass={m.get('mass_g')}g"
-    if name == "list_parameters" and result.get("ok"):
-        return f"{result.get('part_name')}: {result.get('count')} params"
-    if name == "get_status":
-        return f"connected={result.get('connected')} docs={result.get('docs_open')}"
-    return "ok"
+    return str(result.get("message") or result.get("raw") or "ok")[:120]

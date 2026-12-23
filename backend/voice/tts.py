@@ -16,7 +16,7 @@ def _clean_markdown_for_speech(text: str) -> str:
         return ""
     # Remove CATIA internal tree paths inside backticks like `零件几何体\...`
     s = re.sub(r"`[^`]*\\[^`]*`", "", s)
-    s = re.sub(r"[`*_#>•|✅❌⚠️🛠️🤖📚🧑‍✈️🗃️👤✈️🎙️🔊]+", " ", s)
+    s = re.sub(r"[`*_#>•|✅❌⚠️🛠️🤖📚📐🗃️👤🎙️🔊]+", " ", s)
     s = re.sub(r"\[[^\]]+\]", " ", s)
     s = s.replace("cm³", "立方厘米").replace("cm²", "平方厘米")
     s = re.sub(r"\bmm\b", "毫米", s, flags=re.IGNORECASE)
@@ -28,61 +28,8 @@ def _clean_markdown_for_speech(text: str) -> str:
 
 
 def format_for_speech(text_or_state: str | dict[str, Any]) -> str:
-    """Convert a WingMind run state or markdown string into concise natural Chinese speech."""
-    if isinstance(text_or_state, str):
-        cleaned = _clean_markdown_for_speech(text_or_state)
-        return cleaned[:180]
-
-    state = text_or_state or {}
-    intent = str(state.get("intent", ""))
-    exec_res = state.get("exec_result") or {}
-    reviews = state.get("reviews") or {}
-    proc_rev = reviews.get("process") or {}
-
-    if proc_rev and not proc_rev.get("passed", True):
-        issues = proc_rev.get("issues") or []
-        if issues:
-            iss = issues[0]
-            msg = _clean_markdown_for_speech(str(iss.get("message", "")))
-            sugg = iss.get("suggestion")
-            if sugg is not None:
-                return f"工艺审查已拦截本次修改。{msg[:80]}，建议调整为 {sugg}。"
-            return f"工艺审查未通过。{msg[:100]}"
-        return "工艺审查未通过，已拦截执行。"
-
-    if intent == "modify" and exec_res.get("ok"):
-        part = state.get("target", {}).get("part") or exec_res.get("part_name") or "目标零件"
-        vid = exec_res.get("version_id") or ""
-        changes = exec_res.get("semantic_changes") or {}
-        ch_parts = []
-        for ch in list(changes.values())[:2]:
-            dname = ch.get("display_name", "")
-            after = ch.get("after")
-            unit = _clean_markdown_for_speech(str(ch.get("unit", "")))
-            ch_parts.append(f"{dname}已更新为 {after} {unit}".strip())
-        ch_txt = "，".join(ch_parts)
-        delta_g = exec_res.get("mass_delta_g")
-        delta_txt = f"，质量变化 {delta_g} 克" if delta_g is not None else ""
-        return f"已完成 {part} 参数修改并保存为版本 {vid}。{ch_txt}{delta_txt}。"
-
-    if intent in ("create_solid", "create_surface") and exec_res.get("ok"):
-        pname = exec_res.get("part_name") or "新零件"
-        meas = exec_res.get("measure") or {}
-        mass_g = meas.get("mass_g")
-        mass_txt = f"，估算质量 {mass_g} 克" if mass_g is not None else ""
-        kind_txt = "参数化实体零件" if intent == "create_solid" else "创成式曲面零件"
-        return f"已在 CATIA 中成功生成{kind_txt} {pname}{mass_txt}，现已入库，可直接语音改参。"
-
-    if intent == "rollback" and exec_res.get("ok"):
-        pname = exec_res.get("part_name") or "零件"
-        vid = exec_res.get("rolled_back_to") or ""
-        return f"已将 {pname} 回滚至版本 {vid}。"
-
-    ans = str(state.get("answer", ""))
-    cleaned = _clean_markdown_for_speech(ans)
-    if len(cleaned) > 150:
-        cleaned = cleaned[:148].rstrip("，、 ") + "。"
-    return cleaned
+    text = text_or_state if isinstance(text_or_state, str) else text_or_state.get("answer", "")
+    return _clean_markdown_for_speech(text)[:180]
 
 
 class SpeechSynthesizer:

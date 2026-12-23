@@ -1,44 +1,44 @@
-from __future__ import annotations
-
+"""Opt-in checks use the installed server, never a bundled implementation."""
 import asyncio
-import sys
-from pathlib import Path
+import os
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
+import pytest
 
-from backend.catia_mcp.client import CatiaMCPClient  # noqa: E402
+from backend.agents.planner import offline, prepare
+from backend.catia_mcp.client import CatiaMCPClient
 
 
-def test_mcp_stdio_smoke() -> None:
-    async def _run() -> None:
+@pytest.mark.skipif(os.getenv("CATIAGENT_MCP_E2E") != "1", reason="Needs an external MCP installation")
+def test_external_stdio_and_real_schemas():
+    async def check():
         client = CatiaMCPClient()
         try:
-            tools = await client.list_tools()
-            assert "get_status" in tools
-            assert "set_parameters" in tools
-            assert "list_parameters" in tools
-            assert "rollback_version" in tools
-
-            st = await client.call_tool("connect_catia", {"ensure_visible": True})
-            assert st.get("connected") is True
-
-            # Verify repeated status/connect calls across worker threads never hit CoInitialize errors
-            for _ in range(5):
-                s = await client.call_tool("get_status", {})
-                assert s.get("connected") is True, f"get_status failed: {s}"
-                c = await client.call_tool("connect_catia", {"ensure_visible": True})
-                assert c.get("connected") is True, f"connect_catia failed: {c}"
-
-            parts = await client.call_tool("list_parts", {})
-            assert parts.get("ok") is True
-            assert len(parts.get("parts", [])) >= 22
-
-            meas = await client.call_tool("measure_part", {"part_name": "gear_rib"})
-            assert meas.get("ok") is True
-            assert meas["measure"]["volume_cm3"] > 100.0
+            tools = await client.list_tool_definitions()
+            assert all(t["name"].startswith("catia_") for t in tools)
+            assert {"catia_connect", "catia_pad", "catia_export"} <= set(await client.list_tools())
+            for request in [
+                "创建一个直径 50 mm、高 20 mm 的圆柱，然后导出 STEP",
+                "创建一个 60x30x10 的长方体",
+                "创建法兰盘，外径120，中心孔40，分度圆85，均布6个直径10的螺栓孔",
+                "测量体积，切换到俯视图，然后截图",
+                "生成三视图工程图并导出 PDF",
+                "创建变截面管道曲面，入口半径60，出口半径40，长度200，加厚2.5毫米",
+                "查看参数", "查看装配树和装配约束",
+            ]:
+                assert prepare(offline(request), tools)["steps"]
         finally:
             await client.stop()
+        assert not client.is_started
+    asyncio.run(check())
 
-    asyncio.run(_run())
+
+@pytest.mark.skipif(os.getenv("CATIAGENT_CATIA_E2E") != "1", reason="Needs a running CATIA V5 session")
+def test_connection_and_documents():
+    async def check():
+        client = CatiaMCPClient()
+        try:
+            assert (await client.call_tool("catia_connect"))["ok"]
+            assert (await client.call_tool("catia_list_documents"))["ok"]
+        finally:
+            await client.stop()
+    asyncio.run(check())
