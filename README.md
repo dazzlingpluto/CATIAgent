@@ -1,5 +1,7 @@
 # CATIAgent
 
+（CAD课程大作业）
+
 在 Windows 上用自然语言操作 CATIA V5。首页默认跟随系统外观，所有 CATIA 操作通过本机独立安装的 [catia-v5-mcp-server](https://github.com/daiemon12/catia-v5-mcp-server) 执行。
 
 ![CATIAgent 浅色首页](examples/catiagent.png)
