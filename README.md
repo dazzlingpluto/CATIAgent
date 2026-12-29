@@ -29,12 +29,6 @@
 
 </div>
 
-> [!NOTE]
-> 本项目起源于 **CAD 课程大作业**，现作为开源桌面客户端发布在 GitHub，用于探索「自然语言 / LLM + MCP + 工业 CAD 软件」的交互方式。欢迎点亮 Star、本地试用，或通过 [GitHub Issues](https://github.com/dazzlingpluto/CATIAgent/issues) 反馈问题与交流想法。
-
-> [!IMPORTANT]
-> 所有 CATIA V5 操作均通过本机独立安装的外部服务 [daiemon12/catia-v5-mcp-server](https://github.com/daiemon12/catia-v5-mcp-server) 经 `stdio`（`python -I -X utf8 -m catia_mcp`）执行。客户端只使用该服务通过 `tools/list` 公布的 `catia_*` 工具，不注册、托管或重写工具；工具名称、数量与参数以你所选服务环境为准。
-
 ---
 
 ## 核心特性
@@ -249,19 +243,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\run.ps1 -Check
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_launcher.ps1
 ```
 
-</details>
-
-## 参与贡献与致谢
-
-- 遇到环境配置、MCP 连接或建模规划问题，欢迎提交 [GitHub Issue](https://github.com/dazzlingpluto/CATIAgent/issues)。
-- 欢迎 Fork 本仓库并提交 [Pull Request](https://github.com/dazzlingpluto/CATIAgent/pulls)，例如扩展本地建模模板、补充测试覆盖或改进桌面端交互。
-
-**致谢**
-
-- [daiemon12/catia-v5-mcp-server](https://github.com/daiemon12/catia-v5-mcp-server) — 提供 CATIA V5 COM 的 MCP 服务端实现
-- [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) — 工具发现与调用协议
-- [PySide6](https://doc.qt.io/qtforpython-6/) — 桌面端界面框架
-- [faster-whisper](https://github.com/SYSTRAN/faster-whisper) & [edge-tts](https://github.com/rany2/edge-tts) — 语音转写与语音合成支持
 
 ## 开源协议
 
